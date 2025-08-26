@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Pixel War Mobile</title>
+  <style>
+    body {
+      margin: 0;
+      background: #1a252f;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100vh;
+    }
+    #gameCanvas {
+      background: #2c3e50;
+      border: 3px solid #fff;
+      display: block;
+      touch-action: none; /* biar tidak scroll saat main */
+    }
+    .controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: fixed;
+      bottom: 15px;
+      width: 100%;
+      padding: 0 20px;
+      pointer-events: none;
+    }
+    .left-controls, .right-controls {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: auto;
+    }
+    .btn {
+      width: 60px;
+      height: 60px;
+      margin: 5px;
+      font-size: 20px;
+      border: none;
+      border-radius: 10px;
+      background: #34495e;
+      color: white;
+    }
+    .fire {
+      background: #e74c3c;
+      width: 80px;
+      height: 80px;
+      font-size: 22px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Kontrol Virtual -->
+  <div class="controls">
+    <!-- Kiri -->
+    <div class="left-controls">
+      <button class="btn" ontouchstart="keys['w']=true" ontouchend="keys['w']=false">↑</button>
+      <div>
+        <button class="btn" ontouchstart="keys['a']=true" ontouchend="keys['a']=false">←</button>
+        <button class="btn" ontouchstart="keys['s']=true" ontouchend="keys['s']=false">↓</button>
+        <button class="btn" ontouchstart="keys['d']=true" ontouchend="keys['d']=false">→</button>
+      </div>
+    </div>
+
+    <!-- Kanan -->
+    <div class="right-controls">
+      <button class="btn fire" ontouchstart="shoot()">FIRE</button>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- Resize canvas sesuai layar ---
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight * 0.75;
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+// --- Fullscreen saat klik canvas ---
+canvas.addEventListener("click", () => {
+  if (canvas.requestFullscreen) canvas.requestFullscreen();
+  else if (canvas.webkitRequestFullscreen) canvas.webkitRequestFullscreen();
+});
+
+// Map size
+const mapWidth = 1500, mapHeight = 1500;
+
+// Mini-map responsive
+function miniMapSize() { return Math.min(canvas.width, canvas.height) * 0.25; }
+function miniMapScaleX() { return miniMapSize() / mapWidth; }
+function miniMapScaleY() { return miniMapSize() / mapHeight; }
+
+// Player
+let player = { 
+  x: mapWidth/2, y: mapHeight/2, size: 20, speed: 3, 
+  bullets: [], hp: 100, ammo: 30, reloading: false,
+  damage: 10, powerBuff: false, powerTimer: 0,
+  spreadShot: false
+};
+
+let enemies = [], items = [], level = 1;
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key] = true);
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+// --- Reload ammo ---
+function reload() {
+  if (!player.reloading) {
+    player.reloading = true;
+    setTimeout(() => { player.ammo = 30; player.reloading = false; }, 2000);
+  }
+}
+
+// --- Shoot (auto-aim + spread) ---
+function shoot() {
+  if (player.reloading || player.ammo <= 0) { reload(); return; }
+  if (enemies.length === 0) return;
+  player.ammo--;
+
+  let nearest = enemies[0], minDist = Infinity;
+  enemies.forEach(enemy => {
+    let dx = enemy.x - player.x, dy = enemy.y - player.y;
+    let dist = Math.sqrt(dx*dx + dy*dy);
+    if (dist < minDist) { minDist = dist; nearest = enemy; }
+  });
+
+  let dx = nearest.x - player.x, dy = nearest.y - player.y;
+  let dist = Math.sqrt(dx*dx + dy*dy);
+  let vx = (dx / dist) * 6, vy = (dy / dist) * 6;
+
+  player.bullets.push({x: player.x, y: player.y, size: 5, vx, vy, damage: player.damage});
+
+  // spread shot
+  if (player.spreadShot) {
+    player.bullets.push({x: player.x, y: player.y, size: 5, vx: vx*0.8 - vy*0.3, vy: vy*0.8 + vx*0.3, damage: player.damage});
+    player.bullets.push({x: player.x, y: player.y, size: 5, vx: vx*0.8 + vy*0.3, vy: vy*0.8 - vx*0.3, damage: player.damage});
+  }
+}
+
+// --- Spawn enemies ---
+function spawnEnemies(level) {
+  enemies = [];
+  let enemyHp = 20 + level * 5;
+  let count = 3;
+  if (level > 10 && level % 5 === 0) count += Math.floor(level/5) - 2;
+
+  if (level % 10 === 0) {
+    enemies.push({x: mapWidth/2, y: 200, size: 60, speed: 2, hp: enemyHp*10, maxHp: enemyHp*10, boss:"final"});
+  } else if (level % 5 === 0) {
+    enemies.push({x: 200, y: 200, size: 40, speed: 1.5, hp: enemyHp*5, maxHp: enemyHp*5, boss:"mid"});
+  } else {
+    for (let i=0;i<count;i++) {
+      enemies.push({x: Math.random()*mapWidth, y: Math.random()*mapHeight, size: 20, speed:1+level*0.1, hp: enemyHp, maxHp: enemyHp, boss:"normal"});
+    }
+  }
+}
+spawnEnemies(level);
+
+// --- Drop items ---
+function dropItem(x,y) {
+  let chance = Math.random();
+  if (chance < 0.3) {
+    let pool = ["heal","ammo","power"];
+    if (level > 10) pool.push("spread");
+    let type = pool[Math.floor(Math.random()*pool.length)];
+    items.push({x,y,size:15,type});
+  }
+}
+
+// --- Update ---
+function update() {
+  if (keys["w"]) player.y -= player.speed;
+  if (keys["s"]) player.y += player.speed;
+  if (keys["a"]) player.x -= player.speed;
+  if (keys["d"]) player.x += player.speed;
+
+  // batas map
+  player.x = Math.max(0, Math.min(mapWidth, player.x));
+  player.y = Math.max(0, Math.min(mapHeight, player.y));
+
+  // bullets
+  player.bullets.forEach((b,i)=>{ b.x+=b.vx; b.y+=b.vy;
+    if (b.x<0||b.y<0||b.x>mapWidth||b.y>mapHeight) player.bullets.splice(i,1);
+  });
+
+  // enemy follow
+  enemies.forEach(enemy=>{
+    let dx=player.x-enemy.x, dy=player.y-enemy.y, dist=Math.sqrt(dx*dx+dy*dy);
+    if (dist>0){ enemy.x+=(dx/dist)*enemy.speed; enemy.y+=(dy/dist)*enemy.speed; }
+  });
+
+  // bullet vs enemy
+  enemies.forEach((enemy,ei)=>{
+    player.bullets.forEach((b,bi)=>{
+      if (b.x<enemy.x+enemy.size && b.x+b.size>enemy.x && b.y<enemy.y+enemy.size && b.y+b.size>enemy.y){
+        enemy.hp-=b.damage; player.bullets.splice(bi,1);
+        if (enemy.hp<=0){ dropItem(enemy.x,enemy.y); enemies.splice(ei,1); }
+      }
+    });
+  });
+
+  // enemy vs player
+  enemies.forEach(enemy=>{
+    if (player.x<enemy.x+enemy.size && player.x+player.size>enemy.x && player.y<enemy.y+enemy.size && player.y+player.size>enemy.y){
+      player.hp -= (enemy.boss==="normal"?0.5:enemy.boss==="mid"?1:2);
+    }
+  });
+
+  // ambil item
+  items.forEach((it,ii)=>{
+    if (player.x<it.x+it.size && player.x+player.size>it.x && player.y<it.y+it.size && player.y+player.size>it.y){
+      if (it.type==="heal") player.hp=Math.min(100,player.hp+20);
+      if (it.type==="ammo") player.ammo=Math.min(30,player.ammo+15);
+      if (it.type==="power"){ player.powerBuff=true; player.damage=20; player.powerTimer=600; }
+      if (it.type==="spread"){ player.spreadShot=true; }
+      items.splice(ii,1);
+    }
+  });
+
+  // buff timer
+  if (player.powerBuff){ player.powerTimer--; if (player.powerTimer<=0){ player.powerBuff=false; player.damage=10; } }
+
+  // next level
+  if (enemies.length===0){ level++; spawnEnemies(level); }
+}
+
+// --- Draw ---
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  let camX = player.x-canvas.width/2, camY = player.y-canvas.height/2;
+
+  // map background
+  ctx.fillStyle="#223"; ctx.fillRect(-camX,-camY,mapWidth,mapHeight);
+  ctx.strokeStyle="rgba(255,255,255,0.05)";
+  for(let gx=0;gx<mapWidth;gx+=50){ctx.beginPath();ctx.moveTo(gx-camX,-camY);ctx.lineTo(gx-camX,mapHeight-camY);ctx.stroke();}
+  for(let gy=0;gy<mapHeight;gy+=50){ctx.beginPath();ctx.moveTo(-camX,gy-camY);ctx.lineTo(mapWidth-camX,gy-camY);ctx.stroke();}
+  ctx.fillStyle="gray";
+  for(let i=0;i<40;i++){let rx=(i*97)%mapWidth, ry=(i*173)%mapHeight;ctx.fillRect(rx-camX,ry-camY,10,10);}
+
+  // player
+  ctx.fillStyle="lime";
+  ctx.fillRect(canvas.width/2,canvas.height/2,player.size,player.size);
+
+  // bullets
+  ctx.fillStyle="yellow";
+  player.bullets.forEach(b=>ctx.fillRect(b.x-camX,b.y-camY,b.size,b.size));
+
+  // enemies + HP bar
+  enemies.forEach(enemy=>{
+    ctx.fillStyle=(enemy.boss==="final")?"purple":(enemy.boss==="mid")?"orange":"red";
+    ctx.fillRect(enemy.x-camX,enemy.y-camY,enemy.size,enemy.size);
+    // HP bar
+    ctx.fillStyle="red";
+    ctx.fillRect(enemy.x-camX,enemy.y-camY-10,enemy.size,5);
+    ctx.fillStyle="lime";
+    ctx.fillRect(enemy.x-camX,enemy.y-camY-10,(enemy.hp/enemy.maxHp)*enemy.size,5);
+  });
+
+  // items
+  items.forEach(it=>{
+    if (it.type==="heal") ctx.fillStyle="pink";
+    if (it.type==="ammo") ctx.fillStyle="cyan";
+    if (it.type==="power") ctx.fillStyle="gold";
+    if (it.type==="spread") ctx.fillStyle="blue";
+    ctx.fillRect(it.x-camX,it.y-camY,it.size,it.size);
+  });
+
+  // HUD
+  ctx.fillStyle="white"; ctx.font=Math.floor(canvas.width/50)+"px Arial";
+  ctx.fillText("HP: "+Math.floor(player.hp),10,20);
+  ctx.fillText("Level: "+level,10,40);
+  ctx.fillStyle="green"; ctx.fillRect(60,10,(player.hp/100)*(canvas.width*0.2),10);
+
+  ctx.fillStyle="white"; ctx.fillText("Ammo: "+player.ammo+"/30",10,70);
+  ctx.strokeStyle="white"; ctx.strokeRect(60,60,canvas.width*0.2,10);
+  ctx.fillStyle=player.ammo<=5?"red":"yellow";
+  ctx.fillRect(60,60,(player.ammo/30)*(canvas.width*0.2),10);
+
+  if (player.reloading){ ctx.fillStyle="cyan"; ctx.fillText("Reloading...",10,100); }
+  else if (player.ammo<=5){ ctx.fillStyle="red"; ctx.fillText("AMMO LOW!",10,100); }
+
+  if (player.powerBuff){ ctx.fillStyle="gold"; ctx.fillText("POWER UP!",10,130); }
+  if (player.spreadShot){ ctx.fillStyle="blue"; ctx.fillText("SPREAD SHOT!",10,160); }
+
+  // Mini-map
+  let size=miniMapSize(), scaleX=miniMapScaleX(), scaleY=miniMapScaleY();
+  ctx.fillStyle="rgba(0,0,0,0.5)"; ctx.fillRect(canvas.width-size-10,10,size,size);
+  ctx.strokeStyle="white"; ctx.strokeRect(canvas.width-size-10,10,size,size);
+  ctx.fillStyle="lime";
+  ctx.fillRect(canvas.width-size-10+player.x*scaleX-2,10+player.y*scaleY-2,4,4);
+  enemies.forEach(enemy=>{
+    ctx.fillStyle=(enemy.boss==="final")?"purple":(enemy.boss==="mid")?"orange":"red";
+    ctx.fillRect(canvas.width-size-10+enemy.x*scaleX-2,10+enemy.y*scaleY-2,4,4);
+  });
+  items.forEach(it=>{
+    ctx.fillStyle=(it.type==="heal")?"pink":(it.type==="ammo")?"cyan":(it.type==="power")?"gold":"blue";
+    ctx.fillRect(canvas.width-size-10+it.x*scaleX-2,10+it.y*scaleY-2,4,4);
+  });
+}
+
+// --- Game loop ---
+function gameLoop(){
+  if(player.hp>0){ update(); draw(); requestAnimationFrame(gameLoop); }
+  else {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle="white"; ctx.font=Math.floor(canvas.width/20)+"px Arial";
+    ctx.fillText("GAME OVER",canvas.width/2-100,canvas.height/2);
+    ctx.fillText("Level: "+level,canvas.width/2-50,canvas.height/2+50);
+  }
+}
+gameLoop();
+</script>
+</body>
+</html>
